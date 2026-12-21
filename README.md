@@ -49,9 +49,9 @@ endpoint shows up in the server logs as itself.
 `node scripts/smoke.mjs [base-url]` walks the live site's API the way the page does (trending,
 resolve, price, then day, week and month history) and fails on anything empty or broken. GitHub
 Actions runs it daily against production (`.github/workflows/smoke.yml`), so an upstream change
-fails a run (and emails the owner) instead of going unnoticed. GitHub turns off a public repo's
-scheduled workflows after 60 days with no activity (it emails a warning first); re-enable the
-workflow in the Actions tab if that happens.
+fails a run (and emails the owner) instead of going unnoticed. The workflow file says what it
+costs (nothing, as a public repo) and how it keeps GitHub's 60-day inactivity rule from turning
+the schedule off.
 
 ## Quick Start (Local Dev)
 
