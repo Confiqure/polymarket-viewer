@@ -16,7 +16,7 @@ import { filterVisibleOptions } from "@/lib/market";
 import { formatDuration, parseMarketEndDate } from "@/lib/format";
 import type { TimeSeries } from "@/lib/buffer";
 import type { EventRef, MarketOption, MarketRef, PricePoint } from "@/lib/types";
-import type { TF } from "@/lib/timeframes";
+import { initialViewSeconds, type TF } from "@/lib/timeframes";
 import type { DisplayFormat, Pov, ViewState } from "@/hooks/useUrlSync";
 
 export function MarketView({
@@ -273,6 +273,8 @@ export function MarketView({
               historyLoading={historyLoading}
               historyError={historyError}
               onRetryHistory={refetchHistory}
+              viewKey={`${market.yesTokenId}|${pov}|${view.tf}`}
+              initialViewSec={initialViewSeconds(view.tf)}
             />
           </div>
         </div>

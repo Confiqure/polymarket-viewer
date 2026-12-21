@@ -83,3 +83,14 @@ export function parseMarketEndDate(iso: string | undefined | null): number | nul
   }
   return t;
 }
+
+/**
+ * The viewer's UTC offset at `ms`, in seconds. lightweight-charts places its day and hour marks
+ * in UTC, so without this a day mark sat at UTC midnight (7 PM in New York) under the previous
+ * local date. The chart adds one such offset (the newest bar's) to every bar's time, drawing the
+ * local wall clock, and formats labels with `timeZone: "UTC"`. One offset per series, not one per
+ * point: per-point offsets run time backwards for the hour the clocks go back.
+ */
+export function wallClockOffsetSec(ms: number): number {
+  return -new Date(ms).getTimezoneOffset() * 60;
+}

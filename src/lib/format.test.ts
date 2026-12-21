@@ -6,6 +6,7 @@ import {
   formatProbability,
   formatVolumeUsd,
   parseMarketEndDate,
+  wallClockOffsetSec,
 } from "./format";
 
 describe("formatDuration", () => {
@@ -119,5 +120,31 @@ describe("parseMarketEndDate", () => {
   it("preserves non-midnight times", () => {
     const t = parseMarketEndDate("2026-05-21T15:30:00Z");
     expect(t).toBe(Date.parse("2026-05-21T15:30:00Z"));
+  });
+});
+
+// vitest.config.ts pins TZ to America/New_York, so these hold in CI (which runs in UTC) too.
+describe("wallClockOffsetSec", () => {
+  it("is the local UTC offset, standard time and daylight time", () => {
+    expect(wallClockOffsetSec(Date.UTC(2026, 11, 21, 12))).toBe(-5 * 3600);
+    expect(wallClockOffsetSec(Date.UTC(2026, 6, 4, 12))).toBe(-4 * 3600);
+  });
+
+  it("puts a bar at local midnight on a UTC day boundary", () => {
+    const localMidnight = new Date(2026, 11, 21).getTime();
+    const shifted = new Date(localMidnight + wallClockOffsetSec(localMidnight) * 1000);
+    expect([shifted.getUTCDate(), shifted.getUTCHours()]).toEqual([21, 0]);
+  });
+
+  it("keeps time moving forward across the night the clocks go back, given one offset", () => {
+    // 2026-11-01 in New York: 1:00 to 2:00 AM happens twice. Five-minute bars across it.
+    const start = Date.UTC(2026, 10, 1, 4, 30);
+    const bars = Array.from({ length: 37 }, (_, i) => start + i * 300_000);
+    const offset = wallClockOffsetSec(bars[bars.length - 1]);
+    const times = bars.map((ms) => Math.floor(ms / 1000) + offset);
+    expect(times.every((t, i) => i === 0 || t > times[i - 1])).toBe(true);
+    // Per-point offsets would not: some bar lands at or before the one ahead of it.
+    const perPoint = bars.map((ms) => Math.floor(ms / 1000) + wallClockOffsetSec(ms));
+    expect(perPoint.every((t, i) => i === 0 || t > perPoint[i - 1])).toBe(false);
   });
 });

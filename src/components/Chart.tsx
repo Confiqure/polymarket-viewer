@@ -12,9 +12,16 @@ import {
   TickMarkType,
 } from "lightweight-charts";
 import type { Candle as CandleType } from "@/lib/types";
+import { wallClockOffsetSec } from "@/lib/format";
+
+// Bar times are the viewer's wall clock written as UTC (see wallClockOffsetSec), so labels are
+// formatted in UTC to read that wall clock back.
+const WALL = { timeZone: "UTC" } as const;
 
 export function Chart({
   candles,
+  viewKey,
+  initialViewSec,
   height = 320,
   tvMode = false,
   showMidpoint = true,
@@ -23,6 +30,10 @@ export function Chart({
   onRetryHistory,
 }: {
   candles: Array<CandleType>;
+  /** What is charted (market, side and timeframe). A new key opens a fresh view and forgets the zoom. */
+  viewKey: string;
+  /** How much time the chart shows when it draws a series afresh (seconds). */
+  initialViewSec: number;
   height?: number;
   tvMode?: boolean;
   showMidpoint?: boolean;
@@ -35,14 +46,21 @@ export function Chart({
     chart: IChartApi;
     series: ISeriesApi<"Candlestick">;
   } | null>(null);
+  // Bumped each time a chart is created, so the data effect draws into a new one.
+  const [chartEpoch, setChartEpoch] = useState(0);
   const midpointLineRef = useRef<IPriceLine | null>(null);
   const [chartErr, setChartErr] = useState<string | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
+  const targetHeight = tvMode ? containerHeight : height;
+  const canDraw = containerWidth > 0 && targetHeight > 0;
+  // Set by the person's own input on the chart (wheel, drag, pinch) and kept until the view
+  // changes (viewKey) or Reset zoom. Never inferred from range changes: the chart reports every
+  // change to its visible range, our data loads and resizes included.
   const userZoomedRef = useRef(false);
-  const programmaticRangeChangeRef = useRef(false);
+  const viewKeyRef = useRef<string | null>(null);
+  const offsetRef = useRef<number | null>(null);
   const [zoomed, setZoomed] = useState(false);
-  const appliedInitialWindowRef = useRef(false);
   const prevSeriesStartRef = useRef<number | null>(null);
   const totalFromSecRef = useRef<number | null>(null);
   const totalToSecRef = useRef<number | null>(null);
@@ -60,8 +78,8 @@ export function Chart({
       const firstSec = totalFromSecRef.current;
       const lastSec = totalToSecRef.current;
       if (firstSec == null || lastSec == null) return;
-      const span = Math.max(1, lastSec - firstSec);
-      const tol = Math.max(60, Math.floor(span * 0.01)); // 1% or >= 60s
+      const extent = Math.max(1, lastSec - firstSec);
+      const tol = Math.max(60, Math.floor(extent * 0.01)); // 1% or >= 60s
       const from = (vr.from as number) ?? firstSec;
       const to = (vr.to as number) ?? lastSec;
       const isFit = from <= firstSec + tol && to >= lastSec - tol;
@@ -89,103 +107,108 @@ export function Chart({
     return () => ro.disconnect();
   }, []);
 
-  // Init or resize chart when size changes
+  // Create the chart once there is room for it, and remove it on unmount. A resize never
+  // recreates it (the effect below resizes it in place), so the view and zoom survive resizes.
   useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !canDraw) return;
     setChartErr(null);
+    let chart: IChartApi;
+    let series: ISeriesApi<"Candlestick">;
     try {
-      const el = ref.current;
-      if (!el) return;
-      const targetHeight = tvMode ? containerHeight : height;
-      if (containerWidth <= 0 || targetHeight <= 0) return;
-
-      if (!chartRef.current) {
-        const chart = createChart(el, {
-          width: containerWidth,
-          height: targetHeight,
-          layout: { textColor: "#cbd5e1", background: { color: "transparent" } },
-          rightPriceScale: { borderVisible: false },
-          timeScale: {
-            borderVisible: false,
-            timeVisible: true,
-            secondsVisible: false,
-            tickMarkFormatter: (time: number, tickMarkType: TickMarkType, locale: string) => {
-              const date = new Date(time * 1000);
-              switch (tickMarkType) {
-                case TickMarkType.Year:
-                  return date.getFullYear().toString();
-                case TickMarkType.Month:
-                  return date.toLocaleDateString(locale, { month: "short" });
-                case TickMarkType.DayOfMonth:
-                  return date.toLocaleDateString(locale, { month: "short", day: "numeric" });
-                case TickMarkType.Time:
-                  return date.toLocaleTimeString(locale, { hour: "numeric", minute: "numeric" });
-                case TickMarkType.TimeWithSeconds:
-                  return date.toLocaleTimeString(locale, { hour: "numeric", minute: "numeric", second: "numeric" });
-                default:
-                  return "";
-              }
-            },
-          },
-          localization: { timeFormatter: (t: number) => new Date(t * 1000).toLocaleString() },
-          crosshair: { mode: CrosshairMode.Magnet },
-          grid: { horzLines: { color: "#1f2937" }, vertLines: { color: "#1f2937" } },
-        });
-        // Official v5 API: supply series definition constant first argument
-        type ChartWithAdd = IChartApi & {
-          addSeries: <T extends "Candlestick" | "Line">(def: unknown, opts?: unknown) => ISeriesApi<T>;
-        };
-        const cwa = chart as ChartWithAdd;
-        if (typeof cwa.addSeries !== "function") {
-          throw new Error("lightweight-charts addSeries API unavailable");
-        }
-        const series = cwa.addSeries(CandlestickSeries, {
-          upColor: "#10b981",
-          downColor: "#ef4444",
-          wickUpColor: "#10b981",
-          wickDownColor: "#ef4444",
+      chart = createChart(el, {
+        layout: { textColor: "#cbd5e1", background: { color: "transparent" } },
+        rightPriceScale: { borderVisible: false },
+        timeScale: {
           borderVisible: false,
-        }) as ISeriesApi<"Candlestick">;
-
-        // Nudge view slightly so last candle isn't flush with edge
-        chart.timeScale().applyOptions({ rightOffset: 5 });
-
-        // mark user zoom interaction to stop auto-fit until reset
-        const ts = chart.timeScale();
-        const handleVisibleLogicalRangeChange = () => {
-          if (!programmaticRangeChangeRef.current) {
-            userZoomedRef.current = true;
-          }
-          requestAnimationFrame(() => recomputeZoomState());
-        };
-        ts.subscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
-
-        chartRef.current = { chart, series };
-        return () => {
-          try {
-            ts.unsubscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
-          } catch {}
-          chart.remove();
-          chartRef.current = null;
-          midpointLineRef.current = null;
-          lastBarTimeRef.current = null;
-          prevLenRef.current = 0;
-        };
+          timeVisible: true,
+          secondsVisible: false,
+          rightOffset: 5, // so the last candle isn't flush with the edge
+          tickMarkFormatter: (time: number, tickMarkType: TickMarkType, locale: string) => {
+            const date = new Date(time * 1000);
+            switch (tickMarkType) {
+              case TickMarkType.Year:
+                return date.getUTCFullYear().toString();
+              case TickMarkType.Month:
+                return date.toLocaleDateString(locale, { ...WALL, month: "short" });
+              case TickMarkType.DayOfMonth:
+                return date.toLocaleDateString(locale, { ...WALL, month: "short", day: "numeric" });
+              case TickMarkType.Time:
+                return date.toLocaleTimeString(locale, { ...WALL, hour: "numeric", minute: "numeric" });
+              case TickMarkType.TimeWithSeconds:
+                return date.toLocaleTimeString(locale, {
+                  ...WALL,
+                  hour: "numeric",
+                  minute: "numeric",
+                  second: "numeric",
+                });
+              default:
+                return "";
+            }
+          },
+        },
+        localization: { timeFormatter: (t: number) => new Date(t * 1000).toLocaleString(undefined, WALL) },
+        crosshair: { mode: CrosshairMode.Magnet },
+        grid: { horzLines: { color: "#1f2937" }, vertLines: { color: "#1f2937" } },
+      });
+      // Official v5 API: supply series definition constant first argument
+      type ChartWithAdd = IChartApi & {
+        addSeries: <T extends "Candlestick" | "Line">(def: unknown, opts?: unknown) => ISeriesApi<T>;
+      };
+      const cwa = chart as ChartWithAdd;
+      if (typeof cwa.addSeries !== "function") {
+        chart.remove();
+        throw new Error("lightweight-charts addSeries API unavailable");
       }
-
-      chartRef.current.chart.applyOptions({ width: containerWidth, height: targetHeight });
-      requestAnimationFrame(() => recomputeZoomState());
+      series = cwa.addSeries(CandlestickSeries, {
+        upColor: "#10b981",
+        downColor: "#ef4444",
+        wickUpColor: "#10b981",
+        wickDownColor: "#ef4444",
+        borderVisible: false,
+      }) as ISeriesApi<"Candlestick">;
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Chart init failed";
       console.error("[Chart] init error", e);
-      setChartErr(msg);
+      setChartErr(e instanceof Error ? e.message : "Chart init failed");
+      return;
     }
-  }, [containerWidth, containerHeight, height, tvMode, recomputeZoomState]);
+
+    const ts = chart.timeScale();
+    const handleVisibleLogicalRangeChange = () => requestAnimationFrame(() => recomputeZoomState());
+    ts.subscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
+    const markUserZoom = () => {
+      userZoomedRef.current = true;
+    };
+    const interactions = ["wheel", "pointerdown", "touchstart"] as const;
+    for (const type of interactions) el.addEventListener(type, markUserZoom, { passive: true });
+
+    chartRef.current = { chart, series };
+    setChartEpoch((n) => n + 1);
+    return () => {
+      ts.unsubscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
+      for (const type of interactions) el.removeEventListener(type, markUserZoom);
+      chart.remove();
+      chartRef.current = null;
+      midpointLineRef.current = null;
+      lastBarTimeRef.current = null;
+      prevLenRef.current = 0;
+      userZoomedRef.current = false; // the zoom went with the old chart; the new one opens afresh
+    };
+  }, [canDraw, recomputeZoomState]);
+
+  // Keep the chart the size of its container.
+  useLayoutEffect(() => {
+    if (!chartRef.current || !canDraw) return;
+    chartRef.current.chart.applyOptions({ width: containerWidth, height: targetHeight });
+    requestAnimationFrame(() => recomputeZoomState());
+  }, [canDraw, containerWidth, targetHeight, chartEpoch, recomputeZoomState]);
 
   // Set data on changes. The candle array is rebuilt every ticker tick (~1 Hz), but on a live
   // market only the last bar (and occasionally a freshly-opened bar) changes. So we feed the
   // charting engine incrementally with series.update() for the tail and only fall back to a
-  // full setData() when the series itself changed (new market), shrank (longer delay), or on
-  // first paint. This avoids re-ingesting and repainting the entire history every second.
+  // full setData() when the view or the series itself changed, the series shrank (a longer
+  // delay), the UTC offset changed, or on first paint. This avoids re-ingesting and repainting
+  // the entire history every second.
   useEffect(() => {
     if (!chartRef.current) return;
     try {
@@ -207,24 +230,35 @@ export function Chart({
 
       if (candles.length === 0) return;
 
+      // A new market, side or timeframe: a fresh opening view, and the person's zoom is forgotten.
+      const viewChanged = viewKey !== viewKeyRef.current;
+      if (viewChanged) {
+        viewKeyRef.current = viewKey;
+        userZoomedRef.current = false;
+      }
+
+      // One UTC offset for the whole series (the newest bar's), so bar times never run backwards
+      // when the clocks go back; a change of offset while the page is open redraws everything.
+      const offset = wallClockOffsetSec(candles[candles.length - 1].t);
+      const offsetChanged = offset !== offsetRef.current;
+      offsetRef.current = offset;
       const toBar = (c: CandleType): CandlestickData<UTCTimestamp> => ({
-        time: Math.floor(c.t / 1000) as UTCTimestamp,
+        time: (Math.floor(c.t / 1000) + offset) as UTCTimestamp,
         open: c.open,
         high: c.high,
         low: c.low,
         close: c.close,
       });
 
-      // Detect series change (first timestamp change) and reset the initial-window flag.
       const firstTs = candles[0].t;
       const seriesChanged = firstTs !== prevSeriesStartRef.current;
-      if (seriesChanged) {
-        prevSeriesStartRef.current = firstTs;
-        appliedInitialWindowRef.current = false;
-        userZoomedRef.current = false;
-      }
-
-      const needFullReset = seriesChanged || lastBarTimeRef.current === null || candles.length < prevLenRef.current;
+      prevSeriesStartRef.current = firstTs;
+      const needFullReset =
+        viewChanged ||
+        seriesChanged ||
+        offsetChanged ||
+        lastBarTimeRef.current === null ||
+        candles.length < prevLenRef.current;
       prevLenRef.current = candles.length;
 
       if (needFullReset) {
@@ -242,6 +276,13 @@ export function Chart({
         totalFromSecRef.current = data[0].time as number;
         lastBarTimeRef.current = data[data.length - 1].time as number;
         totalToSecRef.current = lastBarTimeRef.current;
+        // Drawn afresh: open on the latest `initialViewSec`, unless the person zoomed this view.
+        if (!userZoomedRef.current) {
+          const lastSec = lastBarTimeRef.current;
+          chart
+            .timeScale()
+            .setVisibleRange({ from: (lastSec - initialViewSec) as UTCTimestamp, to: lastSec as UTCTimestamp });
+        }
       } else {
         // Incremental: update the (possibly-changed) last bar and append any new bars.
         const prevLast = lastBarTimeRef.current as number;
@@ -256,32 +297,13 @@ export function Chart({
         lastBarTimeRef.current = newLast;
         totalToSecRef.current = newLast;
       }
-
-      // Apply initial 4-hour view once when data arrives, unless the user already interacted.
-      if (!appliedInitialWindowRef.current && !userZoomedRef.current) {
-        const lastSec = lastBarTimeRef.current as number;
-        const fourHours = 4 * 60 * 60;
-        programmaticRangeChangeRef.current = true;
-        try {
-          chart
-            .timeScale()
-            .setVisibleRange({ from: (lastSec - fourHours) as UTCTimestamp, to: lastSec as UTCTimestamp });
-        } finally {
-          appliedInitialWindowRef.current = true;
-          setTimeout(() => {
-            programmaticRangeChangeRef.current = false;
-            recomputeZoomState();
-          }, 0);
-        }
-      } else if (userZoomedRef.current || appliedInitialWindowRef.current) {
-        recomputeZoomState();
-      }
+      requestAnimationFrame(() => recomputeZoomState());
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Chart data error";
       console.error("[Chart] data error", e);
       setChartErr(msg);
     }
-  }, [candles, recomputeZoomState, showMidpoint]);
+  }, [candles, viewKey, initialViewSec, showMidpoint, chartEpoch, recomputeZoomState]);
 
   const hasData = candles.length > 0;
   return (
@@ -354,14 +376,7 @@ export function Chart({
               if (!c) return;
               userZoomedRef.current = false;
               setZoomed(false);
-              programmaticRangeChangeRef.current = true;
-              try {
-                c.timeScale().fitContent();
-              } finally {
-                setTimeout(() => {
-                  programmaticRangeChangeRef.current = false;
-                }, 0);
-              }
+              c.timeScale().fitContent();
             }}
           >
             Reset zoom
