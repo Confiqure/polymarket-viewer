@@ -31,11 +31,27 @@ It’s designed for: stream overlays, venue displays, dashboards, and personal m
 
 ## Data Flow Overview
 
-1. `resolve` API -> normalizes a pasted Polymarket market/event URL into token IDs.
-2. History endpoint -> initial backfill (seconds -> ms normalization).
-3. Live feed -> REST polling of best bid/ask for each outcome -> in-memory series per outcome.
+1. `resolve` API -> normalizes a pasted Polymarket market/event URL into token IDs (Gamma API).
+2. `history` API -> initial backfill from Polymarket's data API (`/v2/prices-history`; the CLOB's
+   `/prices-history` was retired with a `410`). How far back it reaches and at what resolution
+   follows the candle timeframe; the windows and why they end in a recent tail are in
+   `src/lib/history.ts` and `src/lib/history.server.ts`.
+3. Live feed -> REST polling of best bid/ask for each outcome (CLOB `/price`) -> in-memory series per outcome.
 4. Display time = `now - delayMs` -> last-at-or-before sample used (no forward interpolation for spoiler safety).
 5. Candlestick builder groups points into timeframe buckets on the client.
+
+Every server-side call to Polymarket goes through `fetchUpstream` (`src/lib/upstream.ts`), which
+applies the timeout and logs any non-2xx answer with its status and body, so a retired or changed
+endpoint shows up in the server logs as itself.
+
+### Smoke check
+
+`node scripts/smoke.mjs [base-url]` walks the live site's API the way the page does (trending,
+resolve, price, then day, week and month history) and fails on anything empty or broken. GitHub
+Actions runs it daily against production (`.github/workflows/smoke.yml`), so an upstream change
+fails a run (and emails the owner) instead of going unnoticed. GitHub turns off a public repo's
+scheduled workflows after 60 days with no activity (it emails a warning first); re-enable the
+workflow in the Actions tab if that happens.
 
 ## Quick Start (Local Dev)
 
@@ -57,6 +73,7 @@ Paste a Polymarket market or event URL (e.g. `https://polymarket.com/event/...`)
 | `npm run format`    | Prettier write                           |
 | `npm run typecheck` | `tsc --noEmit`                           |
 | `npm test`          | Vitest unit tests                        |
+| `npm run smoke`     | Smoke check against production           |
 
 ## URL Parameters
 

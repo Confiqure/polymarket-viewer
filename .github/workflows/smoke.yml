@@ -1,0 +1,23 @@
+name: Smoke
+
+# Walks the live site's API daily (scripts/smoke.mjs). A failed scheduled run emails the repo
+# owner, which is the point: Polymarket changes its APIs without notice.
+on:
+  schedule:
+    - cron: "17 13 * * *" # daily, 8:17 AM ET in winter
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - run: node scripts/smoke.mjs
