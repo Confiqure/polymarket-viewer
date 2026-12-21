@@ -10,6 +10,7 @@ import {
   useTvShortcuts,
 } from "@/hooks";
 import { useUrlSync, type DisplayFormat, type ViewState } from "@/hooks/useUrlSync";
+import { historyWindowFor } from "@/lib/history";
 import { optionToActiveRef } from "@/lib/market";
 import { Header, TVHint, Footer } from "@/components";
 import { LandingView } from "./views/LandingView";
@@ -81,7 +82,7 @@ export default function HomeContent({
     loading: historyLoading,
     error: historyError,
     refetch: refetchHistory,
-  } = useMarketHistory(market);
+  } = useMarketHistory(market, historyWindowFor(state.tf));
 
   useWakeLock(state.tvMode);
 
