@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { fetchApi } from "@/lib/api";
 import { type MarketOption, ResolvedMarketSchema } from "@/lib/types";
 
 /**
@@ -30,14 +31,10 @@ export function useEventSnapshot(eventSlug: string | undefined, intervalMs = 30_
     const fetchOnce = async () => {
       try {
         const url = `/api/resolve?url=${encodeURIComponent(`https://polymarket.com/event/${eventSlug}`)}`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-        if (!res.ok) return;
-        const data = await res.json();
+        const resolved = await fetchApi(url, ResolvedMarketSchema);
         if (cancelled || !mountedRef.current) return;
-        const parsed = ResolvedMarketSchema.safeParse(data);
-        if (!parsed.success) return;
-        if (parsed.data.kind === "event") {
-          setSnapshot(parsed.data.options);
+        if (resolved.kind === "event") {
+          setSnapshot(resolved.options);
           setLastUpdated(Date.now());
         }
       } catch {

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { toNum } from "@/lib/data";
+import { cacheHeaders } from "@/lib/http";
+import { GAMMA_API, fetchUpstream } from "@/lib/upstream";
 
 // The upstream Gamma /events payload can exceed Next.js's 2MB fetch-cache cap,
 // so we use `cache: "no-store"` for the upstream call and instead cache our
@@ -52,7 +54,7 @@ export function trendingScore(aggVolume: number, maxMarket: number): number {
 
 export async function GET() {
   try {
-    const url = new URL("https://gamma-api.polymarket.com/events");
+    const url = new URL(`${GAMMA_API}/events`);
     // Fetch a wider pool than we display so the concentration re-rank below has room to
     // move thin many-market events down and surface concentrated ones.
     url.searchParams.set("limit", "40");
@@ -66,7 +68,7 @@ export async function GET() {
     url.searchParams.set("order", "volume24hr");
     url.searchParams.set("ascending", "false");
 
-    const res = await fetch(url.toString(), { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    const res = await fetchUpstream(url, { cache: "no-store" });
     if (!res.ok) return NextResponse.json({ events: [] }, { status: 200 });
 
     const data = (await res.json()) as unknown;
@@ -93,15 +95,7 @@ export async function GET() {
     scored.sort((a, b) => b.score - a.score);
     const events = scored.slice(0, 10).map((s) => s.event);
 
-    return NextResponse.json(
-      { events },
-      {
-        status: 200,
-        headers: {
-          "Cache-Control": "public, s-maxage=120, stale-while-revalidate=600",
-        },
-      },
-    );
+    return NextResponse.json({ events }, { headers: cacheHeaders(120, 600) });
   } catch (e) {
     console.warn("[trending] error:", e instanceof Error ? e.message : "unknown");
     return NextResponse.json({ events: [] }, { status: 200 });

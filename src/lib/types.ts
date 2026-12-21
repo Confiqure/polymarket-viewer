@@ -73,7 +73,15 @@ export const ResolvedMarketSchema = z.discriminatedUnion("kind", [EventRefSchema
 
 export type ResolvedMarket = z.infer<typeof ResolvedMarketSchema>;
 
-export type PricePoint = { t: number; p: number };
+export const PricePointSchema = z.object({ t: z.number(), p: z.number() });
+export type PricePoint = z.infer<typeof PricePointSchema>;
+
+/** A Polymarket CLOB token id: a long decimal string. */
+export const TokenIdSchema = z.string().regex(/^\d+$/);
+
+/** What `/api/price` answers for one token: its best bid and ask, each null when unavailable. */
+export const PriceQuoteSchema = z.object({ bestBid: z.number().nullable(), bestAsk: z.number().nullable() });
+export type PriceQuote = z.infer<typeof PriceQuoteSchema>;
 
 export type Candle = {
   t: number;

@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef } from "react";
 import { TimeSeries } from "@/lib/buffer";
-import type { TOB } from "@/lib/types";
-import { toNum } from "@/lib/data";
+import { fetchApi } from "@/lib/api";
+import { PriceQuoteSchema, type TOB } from "@/lib/types";
 
 const SERIES_CONFIG = { maxPoints: 50_000, maxAgeMs: 1000 * 60 * 60 * 48 } as const;
 const POLL_INTERVAL_MS = 2000;
@@ -63,21 +63,20 @@ export function useMarketPoll(yesTokenId: string | undefined, noTokenId: string 
 
     const tick = async () => {
       try {
-        const [buy, sell] = await Promise.all([
-          fetch(`/api/price?tokenId=${encodeURIComponent(yesTokenId)}`).then((r) => r.json()),
-          fetch(`/api/price?tokenId=${encodeURIComponent(noTokenId)}`).then((r) => r.json()),
-        ]);
-        if (tobRef.current[yesTokenId]) {
-          const bb = toNum(buy?.bestBid);
-          const ba = toNum(buy?.bestAsk);
-          if (bb !== undefined) tobRef.current[yesTokenId].bestBid = bb;
-          if (ba !== undefined) tobRef.current[yesTokenId].bestAsk = ba;
-        }
-        if (tobRef.current[noTokenId]) {
-          const bb = toNum(sell?.bestBid);
-          const ba = toNum(sell?.bestAsk);
-          if (bb !== undefined) tobRef.current[noTokenId].bestBid = bb;
-          if (ba !== undefined) tobRef.current[noTokenId].bestAsk = ba;
+        // A tick slower than two polls is dropped; the next one retries.
+        const quote = (tokenId: string) =>
+          fetchApi(`/api/price?tokenId=${encodeURIComponent(tokenId)}`, PriceQuoteSchema, {
+            signal: AbortSignal.timeout(POLL_INTERVAL_MS * 2),
+          });
+        const [yesQuote, noQuote] = await Promise.all([quote(yesTokenId), quote(noTokenId)]);
+        for (const [tokenId, q] of [
+          [yesTokenId, yesQuote],
+          [noTokenId, noQuote],
+        ] as const) {
+          const tob = tobRef.current[tokenId];
+          if (!tob) continue;
+          if (q.bestBid != null) tob.bestBid = q.bestBid;
+          if (q.bestAsk != null) tob.bestAsk = q.bestAsk;
         }
         const tNow = Date.now();
         const probYes = computeBlendedProb();

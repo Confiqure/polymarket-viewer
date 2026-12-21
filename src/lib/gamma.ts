@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GAMMA_API, fetchUpstream } from "./upstream";
 
 const NumLike = z.union([z.number(), z.string()]).nullable().optional();
 
@@ -64,13 +65,10 @@ export type GammaEvent = z.infer<typeof GammaEventSchema>;
 
 export async function fetchMarketsBySlug(slug: string): Promise<GammaMarket[]> {
   try {
-    const url = new URL("https://gamma-api.polymarket.com/markets");
+    const url = new URL(`${GAMMA_API}/markets`);
     url.searchParams.set("slug", slug);
 
-    const res = await fetch(url.toString(), {
-      next: { revalidate: 60 },
-      signal: AbortSignal.timeout(8000),
-    });
+    const res = await fetchUpstream(url, { next: { revalidate: 60 } });
 
     if (!res.ok) return [];
 
@@ -95,13 +93,10 @@ export async function fetchMarketsBySlug(slug: string): Promise<GammaMarket[]> {
 
 export async function fetchEventBySlug(slug: string): Promise<GammaEvent | null> {
   try {
-    const url = new URL("https://gamma-api.polymarket.com/events");
+    const url = new URL(`${GAMMA_API}/events`);
     url.searchParams.set("slug", slug);
 
-    const res = await fetch(url.toString(), {
-      next: { revalidate: 60 },
-      signal: AbortSignal.timeout(8000),
-    });
+    const res = await fetchUpstream(url, { next: { revalidate: 60 } });
 
     if (!res.ok) return null;
 

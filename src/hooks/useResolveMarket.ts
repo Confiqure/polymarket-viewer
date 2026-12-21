@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { fetchApi } from "@/lib/api";
 import { ResolvedMarketSchema, type ResolvedMarket } from "@/lib/types";
 
 function isAbsoluteHttpUrl(u: string) {
@@ -31,29 +32,12 @@ function normalizePolymarketInput(raw: string): string | null {
   return null;
 }
 
-async function resolveMarket(url: string): Promise<ResolvedMarket> {
-  const res = await fetch("/api/resolve", {
+function resolveMarket(url: string): Promise<ResolvedMarket> {
+  return fetchApi("/api/resolve", ResolvedMarketSchema, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url }),
-    signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) {
-    let message = `Failed to resolve market (${res.status})`;
-    try {
-      const body = (await res.json()) as { error?: unknown };
-      if (typeof body?.error === "string" && body.error.trim()) message = body.error;
-    } catch {
-      // ignore JSON parse failure
-    }
-    throw new Error(message);
-  }
-  const data = await res.json();
-  const parsed = ResolvedMarketSchema.safeParse(data);
-  if (!parsed.success) {
-    throw new Error("Received an unexpected response from /api/resolve");
-  }
-  return parsed.data;
 }
 
 export function useResolveMarket({
